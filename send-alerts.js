@@ -33,6 +33,7 @@ const WATCH_MINUTES = Number(process.env.WATCH_MINUTES || 0);
 const LOOKAHEAD_HOURS = Number(process.env.LOOKAHEAD_HOURS || 6);
 const LIVE_POLL_SECONDS = 60; // while a match is being played
 const IDLE_POLL_SECONDS = 300; // while only waiting for a kick-off
+const HT_STILL_MIN = 5; // minutes stuck at 45+ before calling it half-time (covers stoppage time)
 const PHONES_REFRESH_MS = 10 * 60e3; // pick up newly favourited matches
 const TOKEN_REFRESH_MS = 45 * 60e3; // Google tokens last an hour
 
@@ -154,7 +155,7 @@ function redCards(f) {
 
 // What changed in one fixture since the last check -> list of alerts.
 // `late` = the last check was long ago, so in-play alerts would be stale.
-function eventsFor(f, before, teams, players, late = false) {
+function eventsFor(f, before, teams, players, late = false, snap = null, nowMs = Date.now()) {
   const home = teams[f.team_h];
   const away = teams[f.team_a];
   const h = f.team_h_score ?? 0;
@@ -204,6 +205,32 @@ function eventsFor(f, before, teams, players, late = false) {
 
   // FPL marks a game finished_provisional at the whistle, finished once confirmed
   const ended = f.finished_provisional || f.finished;
+
+  // Half-time and second half. FPL has no half-time flag, only the minutes
+  // played (which stop at 45 for the break). So: half-time once the minutes
+  // have sat at 45+ for HT_STILL_MIN, at least 47 min after kick-off; second
+  // half once they move on again. `snap` carries what was sent to next time.
+  if (snap && f.started && !ended) {
+    const mins = f.minutes || 0;
+    const sinceKo = nowMs - new Date(f.kickoff_time).getTime();
+    if (late) {
+      // Missed it: just catch the flags up quietly
+      if (mins >= 45) snap.ht = true;
+      if (mins > 45) snap.sh = true;
+    } else if (!snap.ht && mins >= 45 && nowMs - snap.mSince >= HT_STILL_MIN * 60e3 && sinceKo >= 47 * 60e3) {
+      events.push({ key: 'ht', title: 'Half-time', body: score });
+      snap.ht = true;
+      snap.htMin = mins;
+    } else if (snap.ht && !snap.sh && mins > (snap.htMin ?? 45)) {
+      events.push({ key: 'sh', title: 'Second half underway', body: score });
+      snap.sh = true;
+    } else if (!snap.ht && mins >= 60) {
+      // Half-time came and went unseen (job wasn't running): skip both
+      snap.ht = true;
+      snap.sh = true;
+    }
+  }
+
   if (ended && !before.ended) {
     events.push({ key: 'ft', title: 'Full-time', body: `${score}. Open FixtureIQ to see how your prediction did.` });
   }
@@ -259,9 +286,25 @@ async function checkOnce(ctx) {
     };
     newState.fixtures[f.id] = snap;
     const before = state?.fixtures?.[f.id];
+
+    // Minutes played, when they last changed, and half-time flags carry over
+    const mins = f.minutes || 0;
+    snap.m = mins;
+    snap.mSince = before && before.m === mins && before.mSince ? before.mSince : nowMs;
+    if (before && 'ht' in before) {
+      snap.ht = !!before.ht;
+      snap.sh = !!before.sh;
+      if (before.htMin != null) snap.htMin = before.htMin;
+    } else {
+      // First sight (or state from before this feature): don't announce
+      // a half-time that may already be over
+      snap.ht = mins >= 45;
+      snap.sh = mins > 45;
+    }
+
     // First time we see a fixture (or the very first run): just remember it
     if (!state || !before) continue;
-    for (const e of eventsFor(f, before, teams, players, late)) alerts.push({ fixtureId: f.id, ...e });
+    for (const e of eventsFor(f, before, teams, players, late, snap, nowMs)) alerts.push({ fixtureId: f.id, ...e });
   }
 
   const messages = [];

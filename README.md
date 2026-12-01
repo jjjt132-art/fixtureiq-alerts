@@ -1,7 +1,11 @@
 # FixtureIQ alerts
 
-Sends FixtureIQ push notifications (kick-off, goals, red cards, full-time) for
-Premier League matches, even when the app is closed.
+Sends FixtureIQ push notifications (kick-off, goals, red cards, half-time, second
+half, full-time) for Premier League matches, even when the app is closed.
+
+FPL has no half-time flag, so half-time is when the minutes played have sat at 45
+for 5 minutes (at least 47 minutes after kick-off). That's usually 2 to 4 minutes
+after the whistle. Second half is when the minutes start moving again.
 
 - Runs on GitHub Actions (`.github/workflows/alerts.yml`).
 - GitHub's "every 5 minutes" schedule is best effort and in practice starts a run
