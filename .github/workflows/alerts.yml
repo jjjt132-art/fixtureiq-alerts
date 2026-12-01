@@ -1,21 +1,30 @@
 name: Match alerts
 
 on:
-  # Every 5 minutes (GitHub's shortest schedule; runs can start a few minutes late)
+  # Asks for every 5 minutes, but GitHub treats schedules as best effort and
+  # has been starting this one only every few hours. So each run keeps
+  # watching for as long as there's football on (see send-alerts.js) and then
+  # starts the next run itself, instead of relying on this schedule.
   schedule:
     - cron: '*/5 * * * *'
-  # Lets you run it by hand from the Actions tab
+  # Lets you run it by hand from the Actions tab, and lets a run start the next one
   workflow_dispatch:
 
-# Never run two at once (stops duplicate alerts if one run is slow)
+# Never run two at once (stops duplicate alerts). A run that arrives while one
+# is going waits, and only the newest waiting run is kept.
 concurrency:
   group: match-alerts
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: write # so a run can start the next one when it reaches its time limit
+
 jobs:
   alerts:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    # GitHub stops a job at 6 hours; the script hands over before that
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,3 +34,6 @@ jobs:
         run: node send-alerts.js
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GITHUB_TOKEN: ${{ github.token }}
+          WATCH_MINUTES: '330'
+          LOOKAHEAD_HOURS: '6'
