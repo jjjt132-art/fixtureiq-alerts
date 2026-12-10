@@ -115,11 +115,20 @@ async function saveState(token, state) {
 }
 
 // ==================== FPL DATA ====================
+// FPL goes offline for updates (often overnight and between gameweeks).
+// Errors from here are marked so the run can end quietly instead of failing.
+class FplUnavailable extends Error {}
 async function loadFpl() {
-  const [boot, fixtures] = await Promise.all([
-    fetchT('https://fantasy.premierleague.com/api/bootstrap-static/').then((r) => r.json()),
-    fetchT('https://fantasy.premierleague.com/api/fixtures/').then((r) => r.json()),
-  ]);
+  let boot, fixtures;
+  try {
+    [boot, fixtures] = await Promise.all([
+      fetchT('https://fantasy.premierleague.com/api/bootstrap-static/').then((r) => r.json()),
+      fetchT('https://fantasy.premierleague.com/api/fixtures/').then((r) => r.json()),
+    ]);
+    if (!boot?.teams || !Array.isArray(fixtures)) throw new Error('unexpected reply');
+  } catch (e) {
+    throw new FplUnavailable(`FPL unavailable: ${e?.message || e}`);
+  }
   const teams = Object.fromEntries(boot.teams.map((t) => [t.id, t.name]));
   const players = Object.fromEntries(boot.elements.map((p) => [p.id, p.web_name]));
   return { teams, players, fixtures };
@@ -384,7 +393,15 @@ async function startNextRun() {
     } catch (e) {
       // One bad check (FPL down, network blip) shouldn't end a match-day watch
       console.error('check failed:', e?.message || e);
-      if (!WATCH_MINUTES || ++failures >= 10) throw e;
+      if (!WATCH_MINUTES || ++failures >= 10) {
+        // FPL itself down: not our fault, and the next run (15 min) tries
+        // again with the saved state, so end without a failure email
+        if (e instanceof FplUnavailable) {
+          console.log(`::warning::${e.message}. Stopping this run; the next one will carry on.`);
+          break;
+        }
+        throw e;
+      }
       busy = { live: true, upcoming: true };
     }
 
